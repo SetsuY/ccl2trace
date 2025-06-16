@@ -1,0 +1,11 @@
+[package]
+name = "ccl2trace"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bzip2 = "0.5.2"
+clap = { version = "4.5.39", features = ["derive"] }
+quick-xml = { version = "0.37.5", features = ["serialize"] }
+serde = { version = "1.0.219", features = ["derive"] }
+serde-xml-rs = "0.6.0"
