@@ -20,7 +20,7 @@ struct Algo {
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 struct Gpu {
 	#[serde(rename = "@id")]
-	id: u8,
+	id: u32,
 	#[serde(default, rename = "tb")]
 	ports: Vec<Port>,
 }
@@ -47,7 +47,7 @@ struct TraceHeader {
 	magic: u32,
 	version: f32,
 	bench_name: [u8; 30],
-	num_nodes: u8,
+	num_nodes: u32,
 	// 1B pad here
 	num_cycles: u64,
 	num_packets: u64,
@@ -58,14 +58,16 @@ struct TraceHeader {
 	seek_offset: u64,
 }
 
+/// Netrace v2.0 header layout: magic(4) + version(4) + bench_name(30) + num_nodes(4) +
+/// num_cycles(8) + num_packets(8) + notes_length(4) + num_regions(4) + padding(8) +
+/// seek_offset(8) + region_num_cycles(8) + region_num_packets(8) = 98 bytes.
 impl TraceHeader {
 	fn into_bytes(&self) -> Vec<u8> {
 		let mut bytes: Vec<u8> = Vec::new();
 		bytes.extend(self.magic.to_le_bytes().into_iter());
 		bytes.extend(self.version.to_le_bytes().into_iter());
 		bytes.extend(&self.bench_name);
-		bytes.push(self.num_nodes);
-		bytes.push(0u8);
+		bytes.extend(self.num_nodes.to_le_bytes().into_iter());
 		bytes.extend(self.num_cycles.to_le_bytes().into_iter());
 		bytes.extend(self.num_packets.to_le_bytes().into_iter());
 		bytes.extend(self.notes_length.to_le_bytes().into_iter());
@@ -87,8 +89,8 @@ struct TracePacket {
 	addr: u32,
 	// fix to 6 (wb request) for now
 	ptype: u8,
-	src: u8,
-	dst: u8,
+	src: u32,
+	dst: u32,
 	// fix to 3 (mem ctrller) for now
 	node_types: u8,
 	deps: Vec<u32>,
@@ -101,8 +103,8 @@ impl TracePacket {
 		bytes.extend(self.id.to_le_bytes().into_iter());
 		bytes.extend(self.addr.to_le_bytes().into_iter());
 		bytes.push(self.ptype);
-		bytes.push(self.src);
-		bytes.push(self.dst);
+		bytes.extend(self.src.to_le_bytes().into_iter());
+		bytes.extend(self.dst.to_le_bytes().into_iter());
 		bytes.push(self.node_types);
 		bytes.push(self.deps.len() as u8);
 		if self.deps.len() > 0 {
@@ -178,7 +180,7 @@ fn build_trace(schedule: &Algo) -> (Vec<TracePacket>, u64, u32) {
 	(trace, find_step(schedule), packet_id)
 }
 
-fn build_onestep(num_nodes: u8) -> Vec<TracePacket> {
+fn build_onestep(num_nodes: u32) -> Vec<TracePacket> {
 	let mut trace: Vec<TracePacket> = Vec::new();
 	let mut packet_id: u32 = 0;
 	for from_node in 0..num_nodes {
@@ -201,19 +203,19 @@ fn build_onestep(num_nodes: u8) -> Vec<TracePacket> {
 	trace
 }
 
-fn write_trace(fname: &str, trace: &[TracePacket], nodes: u8, steps: u64, packets: u32) -> Result<(), Box<dyn Error>> {
+fn write_trace(fname: &str, trace: &[TracePacket], nodes: u32, steps: u64, packets: u32) -> Result<(), Box<dyn Error>> {
 	let f = File::create(fname)?;
 	let mut compressor = BzEncoder::new(f, Compression::best());
 	let header = TraceHeader {
 		magic: 0x484A5455,
-		version: 1.0,
+		version: 2.0,
 		bench_name: [0; 30],
 		num_nodes: nodes,
 		num_cycles: steps + 1,
 		num_packets: packets as u64,
 		notes_length: 0,
 		num_regions: 1,
-		seek_offset: 96,
+		seek_offset: 98 as u64,
 	};
 	compressor.write_all(&header.into_bytes())?;
 	for t in trace {
@@ -233,7 +235,7 @@ enum BuildType {
 	/// One step, inject all N(N-1) packets at time 0
 	Onestep {
 		/// Number of nodes
-		num_nodes: u8,
+		num_nodes: u32,
 		output_file: String,
 	},
 	/// Convert XML schedule
@@ -265,7 +267,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 		BuildType::Ccl { schedule_file, output_file } => {
 			let schedule = digest_schedule(&schedule_file)?;
 			let (trace, steps, packets) = build_trace(&schedule);
-			write_trace(&output_file, &trace, schedule.gpus.len() as u8, steps, packets)?;
+			write_trace(&output_file, &trace, schedule.gpus.len() as u32, steps, packets)?;
 		}
 	}
 	Ok(())
